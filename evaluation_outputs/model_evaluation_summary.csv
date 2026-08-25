@@ -1,0 +1,5 @@
+Metric,Value
+ROC_AUC,0.5657646516968775
+Precision,1.0
+Recall,0.0028328611898017
+Threshold,0.52

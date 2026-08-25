@@ -1,0 +1,18 @@
+# Pinned to versions the training pipeline and Streamlit app were verified
+# to run cleanly against. mlflow>=3.x defaults to a stricter model
+# serialization format ('skops') that this project's model-logging calls
+# now explicitly override (serialization_format="cloudpickle"), so newer
+# mlflow versions should still work -- but these are the tested versions.
+
+streamlit==1.62.0
+pandas==2.3.3
+numpy==2.4.4
+scikit-learn==1.8.0
+xgboost==3.4.1
+lightgbm==4.7.0
+shap==0.52.0
+mlflow==3.15.1
+joblib==1.5.3
+plotly==6.9.0
+matplotlib==3.10.8
+seaborn==0.13.2
