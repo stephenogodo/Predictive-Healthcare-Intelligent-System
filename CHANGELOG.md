@@ -1,0 +1,106 @@
+# Changelog
+
+## Unreleased — bug fixes, honest re-evaluation, and repo cleanup
+
+### Fixed — readmission model (`training_models/train_readmission_model.py`)
+- **Threshold search was silently broken.** The precision/recall
+  evaluation block was indented one level too shallow, so it only ever
+  evaluated the last threshold in the search range (t≈0.98) instead of
+  the intended full grid search. Fixed the indentation, and fixed a
+  second logic issue underneath it: even correctly indented, the "best
+  threshold" tracking wasn't actually constrained to the stated
+  precision target. It now only updates among thresholds that meet
+  **both** the precision and recall targets, as the code's own comments
+  said it should.
+- **SHAP section crashed with `NotFittedError`.** `calibrated_xgb.estimator`
+  (and the deprecated `.base_estimator`) is the *unfitted* template
+  originally passed into `CalibratedClassifierCV`, not a fitted pipeline.
+  The fitted per-fold pipeline lives at `calibrated_classifiers_[0].estimator`
+  — this is the same pattern `app/helper/explainability.py` already used
+  correctly; the training script now matches it.
+- **SHAP `DataFrame` construction crashed.** Modern pandas no longer
+  auto-densifies a scipy sparse matrix passed to `pd.DataFrame(...)`.
+  The preprocessor's sparse output is now explicitly densified first.
+- **`mlflow.sklearn.log_model()` crashed on newer mlflow.** mlflow ≥3.x
+  defaults to a stricter `skops` serialization format that rejects
+  `CalibratedClassifierCV`/numpy dtypes as "untrusted types." All model
+  logging calls now explicitly pass `serialization_format="cloudpickle"`
+  so behavior doesn't depend on the ambient mlflow version's default.
+- Removed a debug leftover: `logger.info(Pipeline.named_steps)` logged
+  the *class's* property object, not any actual pipeline's steps.
+
+### Fixed — app helpers
+- `app/helper/prediction.py` and `app/helper/explainability.py` checked
+  for a column named `readmitted_within_30day` (singular) to drop it as
+  the target column, but the real column is `readmitted_within_30days`
+  (plural) — the check silently never fired. Fixed in both files.
+
+### Rebuilt — ED demand forecasting
+- The dashboard's "7-day ED demand forecast" previously fed the model an
+  **all-zero placeholder row** for every forecast day (`build_forecast_input()`
+  in the old `app/helper/forecasting.py`), so it produced the same
+  output regardless of actual recent demand.
+- Investigating the fix surfaced a deeper issue: several of the original
+  training features leaked information that isn't knowable in advance.
+  `avg_wait_time`/`avg_los` were confirmed byte-for-byte identical to
+  the already-excluded `wait_time_minutes`/`ed_los_minutes`, and
+  `trend_7`/`trend_28` were confirmed to equal `ed_arrivals.diff(7)`/
+  `.diff(28)` — i.e. they used the **current day's own** arrivals count.
+- Added `app/helper/forecast_features.py`: a single shared feature-build
+  function (calendar features + lag/rolling stats of historical arrivals
+  only, every window strictly excluding the current day) used by
+  **both** `training_models/train_ed_forecast.py` and the live app, so
+  training-time and inference-time features can't drift apart.
+- Rewrote `generate_ed_forecast()` to do genuine recursive multi-day-ahead
+  forecasting: seeds from real recent arrivals history, predicts one day
+  at a time, and feeds each prediction into the next day's features.
+
+### Removed — misplaced file
+- `training_models/train_drc_model.py` referenced a `utils.helpers`
+  module that doesn't exist anywhere in this repo, and its variables
+  (`incidentType`, `declarationType`, FEMA disaster-cost terminology)
+  belong to a different project entirely. Archived under
+  `archive/training_scripts/` rather than this repo's active code.
+
+### Repo cleanup
+- Removed `training_models/Project/` — a full accidental duplicate of
+  `app/`, `datasets/`, and `models/` that had been committed to git,
+  roughly doubling the tracked repo size for no reason.
+- Removed committed `mlruns/`, `training_pipeline.log`, `report.txt`
+  (the latter also leaked a local Windows file path), and all
+  `__pycache__/` directories. Added `.gitignore` to keep them out going
+  forward.
+- Consolidated three near-duplicate training scripts
+  (`train_readmission_model.py`, `_1.py`, `_v0.py`) down to one
+  canonical script; the other two are preserved under
+  `archive/training_scripts/`.
+- Consolidated seven overlapping EDA notebooks down to two canonical,
+  topic-labeled notebooks in `notebooks/` (`readmission_eda.ipynb`,
+  `ed_forecasting_eda.ipynb`); the rest are preserved under
+  `archive/notebooks/`.
+- Archived several orphaned dataset CSVs at repo root and in `datasets/`
+  that weren't referenced by any code (`read_ml.csv`, `read_ml_with_age.csv`,
+  `df_ml.csv`, `readmission_feature_store.csv`, `readmission_ml_dataset.csv`)
+  under `archive/datasets/`. Confirmed via `grep` that only
+  `datasets/processed/read_ml.csv` is actually used by the training
+  script and the app.
+- Added a single pinned `requirements.txt` (verified in a clean venv —
+  install, import, and a real headless `streamlit run` all succeed) and
+  archived the old unpinned `requirements_app.txt`.
+- Moved `WBS1.docx` into `docs/`.
+
+### Documentation
+- README: fixed the clone URL (was a placeholder pointing to a
+  nonexistent repo), fixed the install instructions to match the new
+  `requirements.txt`, added a "Reproducing the Models" section
+  (previously undocumented anywhere but a stray log file), added an
+  explicit synthetic-data disclosure, and replaced the vague "Model
+  Evaluation" and "Project Limitations" sections with the actual
+  measured numbers above.
+
+### Known limitation carried forward, not fixed here
+- The readmission model's weak discriminative power (ROC-AUC ~0.56–0.57)
+  is a **finding**, not a bug this pass fixed — the threshold-search fix
+  made the pipeline report it correctly instead of masking it. Improving
+  it is a separate, open-ended modeling task (see README → Project
+  Limitations → Future Enhancements).
