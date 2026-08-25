@@ -51,22 +51,46 @@ df = df.sort_index()
 # --------------------------------------------------
 # Create Supervised Dataset
 # --------------------------------------------------
-X = df.drop(columns=[TARGET])
-y = df[TARGET]
+# Only use features that are actually knowable BEFORE the forecast day
+# happens. The pre-computed columns in the processed CSV turned out not
+# to be safe to reuse as-is:
+#   - wait times, admission rate, crowding index, same-day diagnosis/
+#     hospital breakdowns: same-day operational snapshots, not knowable
+#     in advance (avg_wait_time/avg_los are literal duplicates of the
+#     already-excluded wait_time_minutes/ed_los_minutes).
+#   - trend_7 / trend_28: verified empirically to equal
+#     ed_arrivals.diff(7) / .diff(28) -- i.e. they use the CURRENT day's
+#     own arrivals count, so they leak the target and are dropped.
+#   - arrivals_lag_* / rolling_mean_*/rolling_std_*: close to but not
+#     exactly reproducible from a simple row-position shift, consistent
+#     with ~78 missing calendar days in this dataset (row position !=
+#     calendar position for lag purposes).
+#
+# To remove all ambiguity, these are rebuilt from scratch on a calendar-
+# reindexed daily series with every window shifted to exclude the current
+# day. See helper.build_arrivals_features() for the shared function --
+# training and the live app both call it, so features can't drift apart.
+from app.helper.forecast_features import (
+    build_arrivals_features,
+    CALENDAR_FEATURES,
+    LAG_ROLLING_FEATURES
+)
 
-leak_prone = [
-    "wait_time_minutes",
-    "door_to_doctor_min",
-    "ed_los_minutes",
-    "labs_ordered",
-    "imaging_ordered",
-    "severity_index"
-]
+FORECAST_SAFE_FEATURES = CALENDAR_FEATURES + LAG_ROLLING_FEATURES
 
-X = X.drop(columns=leak_prone)
+arrivals = df[TARGET].asfreq("D").interpolate("linear").bfill()
+feat = build_arrivals_features(arrivals)
+
+# Restrict back down to dates that were genuinely observed in the raw
+# dataset (not calendar days we only filled in to keep lag windows
+# continuous) -- we train on real target values only.
+feat = feat.loc[feat.index.intersection(df.index)]
+
+X = feat[FORECAST_SAFE_FEATURES]
+y = df.loc[feat.index, TARGET]
 
 # Temporal split (NO RANDOM SPLIT)
-split_idx = int(len(df) * 0.8)
+split_idx = int(len(X) * 0.8)
 
 X_train, X_test = X.iloc[:split_idx], X.iloc[split_idx:]
 y_train, y_test = y.iloc[:split_idx], y.iloc[split_idx:]
@@ -157,7 +181,8 @@ with mlflow.start_run(run_name="LightGBM_ED_Forecaster" ):
     # --------------------------------------------------
     mlflow.sklearn.log_model(
         sk_model=model,
-        name="ed_forecasting_model"
+        name="ed_forecasting_model",
+        serialization_format="cloudpickle"
     )
 
     joblib.dump(

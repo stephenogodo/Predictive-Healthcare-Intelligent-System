@@ -37,10 +37,10 @@ def generate_shap_summary(
             )
 
     # Remove target
-    if "readmitted_within_30day" in shap_sample.columns:
+    if "readmitted_within_30days" in shap_sample.columns:
 
         shap_sample.drop(
-            columns=["readmitted_within_30day"],
+            columns=["readmitted_within_30days"],
             inplace=True
         )
 

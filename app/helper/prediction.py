@@ -33,10 +33,10 @@ def prepare_prediction_input(input_df):
     # Remove target column
     # ---------------------------------
 
-    if "readmitted_within_30day" in prepared_df.columns:
+    if "readmitted_within_30days" in prepared_df.columns:
 
         prepared_df.drop(
-            columns=["readmitted_within_30day"],
+            columns=["readmitted_within_30days"],
             inplace=True
         )
 

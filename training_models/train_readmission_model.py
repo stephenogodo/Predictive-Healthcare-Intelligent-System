@@ -330,7 +330,11 @@ with mlflow.start_run(run_name=run_name0):
         mlflow.log_metric("ROC_AUC", auc)
         mlflow.log_metric("PR_AUC", pr_auc)
 
-        mlflow.sklearn.log_model(calibrated_baseline, name="baseline_model")
+        mlflow.sklearn.log_model(
+            calibrated_baseline,
+            name="baseline_model",
+            serialization_format="cloudpickle"
+        )
 
         #=========================================================
         # STEP 11: XGBOOST MODEL (INITIAL VERSION)
@@ -381,7 +385,8 @@ with mlflow.start_run(run_name=run_name0):
         # ===== Log Model =====
         mlflow.sklearn.log_model(
         calibrated_xgb,
-        name="xgboost_model"
+        name="xgboost_model",
+        serialization_format="cloudpickle"
         )
 
         
@@ -426,6 +431,14 @@ with mlflow.start_run(run_name=run_name0):
         # -----------------------------------
         # 1. BRD-CONSTRAINED SEARCH
         # -----------------------------------
+        # NOTE: previously this block was indented one level too shallow,
+        # so precision/recall were only ever computed once (for the last
+        # threshold in the range, t=0.98) instead of inside the loop.
+        # Fixed to actually evaluate every candidate threshold, and to
+        # only update best_threshold among thresholds that satisfy BOTH
+        # the precision and recall targets (previously it updated on any
+        # recall improvement regardless of whether precision met the bar,
+        # which defeated the "BRD-constrained" search this was meant to do).
         for t in np.arange(0.01, 0.99, 0.01):
 
             preds = (y_prob >= t).astype(int)
@@ -434,17 +447,17 @@ with mlflow.start_run(run_name=run_name0):
             if preds.sum() == 0:
                 continue
 
-        precision = precision_score(y_test, preds)
-        recall = recall_score(y_test, preds)
+            precision = precision_score(y_test, preds)
+            recall = recall_score(y_test, preds)
 
-        if precision >= TARGET_PRECISION and recall >= MIN_RECALL:
+            if precision >= TARGET_PRECISION and recall >= MIN_RECALL:
 
-            candidate_found = True
+                candidate_found = True
 
-        if recall > best_recall:
-            best_threshold = t
-            best_precision = precision
-            best_recall = recall
+                if recall > best_recall:
+                    best_threshold = t
+                    best_precision = precision
+                    best_recall = recall
 
 
         # -----------------------------------
@@ -556,9 +569,12 @@ with mlflow.start_run(run_name=run_name0):
 
         mlflow.log_artifact("evaluation_outputs/decision_threshold.npy")
 
-        mlflow.sklearn.log_model(calibrated_xgb, name="xgboost_model")
-        logger.info(Pipeline.named_steps)
-    
+        mlflow.sklearn.log_model(
+            calibrated_xgb,
+            name="xgboost_model",
+            serialization_format="cloudpickle"
+        )
+
 
         #=========================================================
         #STEP 16:     PM VALIDATION CHECKPOINT OUTPUT (WBS 2.10)
@@ -624,12 +640,15 @@ with mlflow.start_run(run_name=run_name0):
         logger.info("Preparing feature names for SHAP explainability")
 
         # ---------------------------------------------------
-        # 1. Unwrap calibrated model safely
+        # 1. Unwrap a FITTED pipeline safely
         # ---------------------------------------------------
-        if hasattr(calibrated_xgb, "estimator"):
-            pipeline = calibrated_xgb.estimator
-        elif hasattr(calibrated_xgb, "base_estimator"):
-            pipeline = calibrated_xgb.base_estimator
+        # calibrated_xgb.estimator (and the deprecated .base_estimator) is
+        # the *unfitted* template originally passed into CalibratedClassifierCV,
+        # not a fitted pipeline -- calling transform()/get_feature_names_out()
+        # on it raises NotFittedError. The fitted, per-fold pipelines live
+        # under calibrated_classifiers_[i].estimator.
+        if hasattr(calibrated_xgb, "calibrated_classifiers_"):
+            pipeline = calibrated_xgb.calibrated_classifiers_[0].estimator
         else:
             pipeline = calibrated_xgb
 
@@ -670,6 +689,12 @@ with mlflow.start_run(run_name=run_name0):
         # --------------------------------------------------- 
 
         X_test_transformed = preprocessor.transform(X_test)
+
+        # preprocessor.transform() returns a scipy sparse matrix (from the
+        # OneHotEncoder step); densify it before building a DataFrame, since
+        # pandas does not auto-densify sparse matrices in the constructor.
+        if hasattr(X_test_transformed, "toarray"):
+            X_test_transformed = X_test_transformed.toarray()
 
         X_test_shap = pd.DataFrame(
         X_test_transformed,
