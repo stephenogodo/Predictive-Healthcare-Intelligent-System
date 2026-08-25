@@ -141,7 +141,7 @@ Predictive-Healthcare-Intelligent-Program/
 │
 ├── evaluation_outputs/      # metrics, plots from the last training run
 │
-├── docs/                   # WBS and other project documents
+├── docs/                   # WBS and other project documents (authored by the project's PM)
 │
 ├── archive/                # superseded scripts/notebooks/datasets, kept for reference
 │
@@ -409,6 +409,13 @@ All tables and charts update dynamically.
 ---
 
 # 📋 Functional Requirement Fulfilment
+
+The functional requirements (FR-22–FR-28) and the WBS (`docs/WBS1.docx`)
+were authored by the project's PM as part of a small cross-functional
+team (PM, Assistant PM, and this repo's author as data scientist). The
+table below reflects the data science and engineering deliverables in
+*this* repository — the models, pipeline, and dashboard — which were
+solely built by this repo's author.
 
 | Requirement | Status                              |
 | ----------- | ----------------------------------- |
