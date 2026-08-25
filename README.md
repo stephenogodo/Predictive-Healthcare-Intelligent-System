@@ -329,10 +329,15 @@ close that gap.
 categories are produced by a real, correctly-trained, honestly-evaluated
 model, but they should not be read as clinically reliable. Given the
 investigation above, the practical next step for genuinely stronger
-model performance isn't further tuning on this dataset — it's validating
-the same pipeline against a well-established public dataset with known
-real signal (e.g. the UCI "Diabetes 130-US hospitals" readmission
-dataset), which is planned as a related but separate project.
+model performance wasn't further tuning on this dataset — it was
+validating the same pipeline against a dataset with known real signal.
+
+**That companion project is built:** [Diabetes-Readmission-Risk-Prediction](https://github.com/stephenogodo/Diabetes-Readmission-Risk-Prediction)
+applies the same modeling approach to the real UCI "Diabetes 130-US
+hospitals" dataset. Result: ROC-AUC 0.673, consistent with published
+literature on that task (0.60–0.68) and a clear, honest contrast to
+this project's ceiling — confirming the limitation here was the
+synthetic data, not the pipeline.
 
 ### Healthcare Priority
 
@@ -602,11 +607,10 @@ Enhancements).
 
 Potential future improvements include:
 
-* **validate this pipeline against a well-established public healthcare
-  dataset with known real signal** (e.g. UCI "Diabetes 130-US
-  hospitals"), as a related but separate project — the modeling and
-  engineering approach here is sound; this dataset's synthetic target
-  is the limiting factor, not the pipeline
+* ~~validate this pipeline against a well-established public healthcare
+  dataset with known real signal~~ — **done**, see
+  [Diabetes-Readmission-Risk-Prediction](https://github.com/stephenogodo/Diabetes-Readmission-Risk-Prediction)
+  above
 * cloud deployment (AWS/Azure/GCP)
 * real-time EHR integration
 * patient-specific SHAP explanations
