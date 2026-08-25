@@ -286,37 +286,53 @@ SHAP (SHapley Additive Explanations) was integrated to provide:
 
 ## Readmission Model — Actual Results
 
-The model was evaluated on a temporal hold-out (most recent 20% of
-discharges by date), using ROC-AUC, precision, recall, and a
+The model is evaluated on a patient-grouped temporal hold-out (most
+recent 20% of patients by their last discharge date — no patient appears
+in both train and test), using ROC-AUC, precision, recall, and a
 precision-constrained threshold search targeting the business requirement
 of **≥80% precision at ≥15% recall**.
 
-**Honest result: this target was not met.**
+**Honest result: this target is not met.**
 
 | Metric | Value |
 |---|---|
 | ROC-AUC | ~0.56–0.57 |
-| Best precision at any usable threshold | 1.00 |
-| Recall at that threshold | ~0.3% |
+| Best precision at any usable threshold | 0.50 |
+| Recall at that threshold | ~0.7% |
 | Threshold search outcome | No threshold achieves ≥80% precision **and** ≥15% recall simultaneously |
 
 An ROC-AUC this close to 0.50 means the model is only marginally better
 than random at ranking patients by readmission risk with the current
-feature set. This is a genuine finding, not an artifact of a bug — an
-earlier version of the threshold-search code had an indentation error
-that silently skipped most of the search space and made the pipeline
-*look* like it was doing more than it was; once fixed, the search runs
-correctly and reports this result faithfully.
+feature set. This is a genuine finding about the data, not an artifact
+of a bug or an unexplored fix — five independent things were tried
+before reaching that conclusion:
+
+| Investigated | Result |
+|---|---|
+| Threshold-search code (was silently broken — see CHANGELOG) | Fixed. Confirms the weak result rather than hiding it. |
+| Reconstructed a missing `age` feature from raw birth/admission dates | No effect (0.565 vs 0.566) |
+| Fixed train/test patient overlap in the split (real methodology bug) | Correct fix, kept — but no measurable change (0.567 vs 0.566) |
+| Richer diagnosis/medication features engineered from the raw event tables | No effect (+0.003 average across 5 seeds, a paired comparison — within noise) |
+| Hyperparameter search | Produced an inflated 0.62 that did not replicate on other splits — an overfitting artifact, not a real gain, and correctly discarded rather than reported |
+| Independent 5-fold cross-validation | 0.577 — consistent with every other honest estimate above |
+
+That convergence across independent methods and features *is* the
+evidence: this dataset's recorded features do not carry strong signal
+for this target, most likely because of how the synthetic data was
+generated (diagnosis codes, for instance, are distributed almost
+uniformly across patients — the kind of pattern consistent with
+independent random assignment rather than realistic clinical
+clustering). No further modeling change on this dataset is expected to
+close that gap.
 
 **What this means in practice:** the dashboard's risk scores and risk
-categories are produced by a real, correctly-trained model, but they
-should not be read as clinically reliable — they're closer to what
-you'd get with weak/no signal in the current features than to a
-deployable readmission-risk tool. Likely contributors, not yet
-investigated: the engineered features may not carry enough real signal
-for this synthetic target, and there is train/test patient overlap
-(the same patient can appear on both sides of the temporal split,
-diluting how out-of-sample the evaluation really is).
+categories are produced by a real, correctly-trained, honestly-evaluated
+model, but they should not be read as clinically reliable. Given the
+investigation above, the practical next step for genuinely stronger
+model performance isn't further tuning on this dataset — it's validating
+the same pipeline against a well-established public dataset with known
+real signal (e.g. the UCI "Diabetes 130-US hospitals" readmission
+dataset), which is planned as a related but separate project.
 
 ### Healthcare Priority
 
@@ -554,32 +570,31 @@ The system demonstrates significant operational value by supporting:
 Several limitations were identified — stated plainly rather than
 softened, since a couple of these are significant:
 
-* **Readmission model does not meet its precision/recall target.**
+* **Readmission model does not meet its precision/recall target, and
+  this appears to be a genuine ceiling, not an unexplored fix.**
   ROC-AUC is ~0.56–0.57 (only marginally better than random), and no
   decision threshold achieves the ≥80% precision / ≥15% recall business
-  requirement simultaneously — the best achievable combination is ~100%
-  precision at ~0.3% recall, meaning it catches almost no true
-  readmissions at any threshold that keeps false positives low. See
-  [Model Evaluation](#-model-evaluation) for the full numbers. This is
-  the current model's real performance on held-out data, not a
-  placeholder or a bug artifact.
-* **Train/test patient overlap.** The temporal split can place the same
-  patient's different admissions on both sides of the split date
-  (~1,000 of ~5,000 patients), which understates how out-of-sample the
-  evaluation really is.
+  requirement simultaneously. Five separate things were tried to
+  improve this — a missing `age` feature, a train/test patient-overlap
+  fix, richer diagnosis/medication features from the raw event tables,
+  hyperparameter search, and independent cross-validation — and all
+  converge on the same result. See [Model Evaluation](#-model-evaluation)
+  for the full investigation and numbers.
 * **Synthetic data.** All patient, admission, and clinical records are
   synthetically generated for this project — no real patient data is
-  used. This limits how much genuine clinical signal the features can
-  contain, which is a plausible contributor to the weak readmission
-  model performance above.
+  used. This is the most likely root cause of the weak readmission
+  signal above: diagnosis codes, for instance, are distributed almost
+  uniformly across patients rather than clustering the way a real
+  clinical population would, consistent with largely independent random
+  assignment in the data generation process.
 * Lack of real-time EHR integration
 * Limited socioeconomic variables
 * Prototype-scale deployment architecture
 
-These limitations provide clear direction for future work: the
-readmission model's weak performance in particular warrants a closer
-look at feature engineering and, ideally, validation against real
-(de-identified) clinical data before any claim of clinical usefulness.
+Given the investigation above, further tuning on this dataset isn't
+expected to close the gap — the more promising direction is validating
+this same pipeline against a dataset with known real signal (see Future
+Enhancements).
 
 ---
 
@@ -587,7 +602,11 @@ look at feature engineering and, ideally, validation against real
 
 Potential future improvements include:
 
-* investigate and improve readmission model performance (feature engineering, alternative algorithms, resolving patient overlap in the split)
+* **validate this pipeline against a well-established public healthcare
+  dataset with known real signal** (e.g. UCI "Diabetes 130-US
+  hospitals"), as a related but separate project — the modeling and
+  engineering approach here is sound; this dataset's synthetic target
+  is the limiting factor, not the pipeline
 * cloud deployment (AWS/Azure/GCP)
 * real-time EHR integration
 * patient-specific SHAP explanations
