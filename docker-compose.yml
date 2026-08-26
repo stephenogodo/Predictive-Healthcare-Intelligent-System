@@ -1,0 +1,24 @@
+# Docker deployment for the Predictive Healthcare Intelligent System (PHIP)
+# dashboard. Fully self-contained -- this project does not depend on, or
+# know about, any other project.
+#
+# Usage (or use orchestrate.py instead of these directly):
+#   docker compose up --build -d
+#   docker compose down
+#   docker compose logs -f
+
+services:
+  phip:
+    build:
+      context: .
+    image: phip-dashboard:local
+    container_name: phip-dashboard
+    ports:
+      - "8501:8501"
+    volumes:
+      # Persists retrained models/evaluation outputs back to the host if
+      # you ever run with --train inside the container -- otherwise these
+      # just mirror what's already committed to the repo.
+      - ./models:/app/models
+      - ./evaluation_outputs:/app/evaluation_outputs
+    restart: unless-stopped
