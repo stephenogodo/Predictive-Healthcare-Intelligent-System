@@ -45,13 +45,9 @@ mlflow.end_run()   #  kill any orphan active run
 #=========================================================
 # LOGGER CONFIGURATION
 #=========================================================
-
 import logging
+from app.helper.data_split import get_test_patient_ids
 import sys
-
-
-
-
 
 logging.basicConfig(
     level=logging.INFO,
@@ -141,15 +137,7 @@ df = df.drop(columns=[c for c in drop_cols if c in df.columns])
 
 logger.info("Performing patient-grouped temporal train-test split")
 
-patient_last_discharge = (
-    df.groupby("patient_id")["discharge_date"]
-    .max()
-    .sort_values()
-)
-
-n_patients = len(patient_last_discharge)
-cutoff = int(n_patients * 0.80)
-test_patients = set(patient_last_discharge.iloc[cutoff:].index)
+test_patients = get_test_patient_ids(df, test_fraction=0.20)
 
 train_df = df[~df["patient_id"].isin(test_patients)]
 test_df  = df[df["patient_id"].isin(test_patients)]

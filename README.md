@@ -70,9 +70,14 @@ Predicts the probability of patient readmission using machine learning models tr
 
 ### Risk Categories
 
-* Low Risk
-* Moderate Risk
-* High Risk
+Patients are grouped into three categories by **percentile within the
+current patient population**, not a fixed probability threshold — see
+[Model Evaluation](#-model-evaluation) for why, and what this means for
+how to read them.
+
+* Low Risk (bottom 65% of predicted scores)
+* Moderate Risk (next 25%)
+* High Risk (top 10%)
 
 ---
 
@@ -331,6 +336,9 @@ model, but they should not be read as clinically reliable. Given the
 investigation above, the practical next step for genuinely stronger
 model performance wasn't further tuning on this dataset — it was
 validating the same pipeline against a dataset with known real signal.
+
+Dashboard risk categories are percentile-based, not absolute. A direct consequence of the compressed probability range above: the dashboard's Low/Moderate/High Risk labels are assigned by percentile within the currently-displayed patient population (top 10% of scores = High Risk, next 25% = Moderate, remaining 65% = Low), not a fixed probability cutoff. An earlier fixed 70% threshold was never actually reachable given this model's real output range, and silently produced an empty "High Risk" group. See CHANGELOG for the change.
+Dashboard train/test leakage — found and fixed. While making the change above, found that the live dashboard was generating predictions against the full dataset (train + test combined), not the held-out split the metrics on this page were actually evaluated on — meaning ~80% of what it displayed was the model looking at patients it had already trained on. This produced dramatically inflated apparent separation between risk categories (98% vs. 4.7% actual readmission rate for High vs. Low Risk) that reflected memorization, not real generalization. Fixed by sharing the same patient-grouped temporal split between training and the live app (app/helper/data_split.py), verified to produce a bit-for-bit identical split to the original training logic. The dashboard now shows only genuinely held-out patients (2,384 admission records across 728 patients, down from 8,500), and the honest separation is far more modest: 35.7% actual readmission rate for High Risk vs. 20.6% for Low Risk (23.5% overall) — small but real, consistent with a model that has weak-but-nonzero signal rather than strong discriminative power. See CHANGELOG for the full writeup.
 
 **That companion project is built:** [Diabetes-Readmission-Risk-Prediction](https://github.com/stephenogodo/Diabetes-Readmission-Risk-Prediction)
 applies the same modeling approach to the real UCI "Diabetes 130-US

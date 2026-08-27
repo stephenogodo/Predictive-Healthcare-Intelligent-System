@@ -28,6 +28,10 @@ from helper.metrics import (
     calculate_dashboard_kpis
 )
 
+from helper.data_split import (
+    get_test_patient_ids
+)
+
 # ============================================================
 # PAGE CONFIGURATION
 # ============================================================
@@ -55,6 +59,24 @@ def load_dataset():
 # ============================================================
 
 readmission_df = load_dataset()
+
+# ------------------------------------------------------------
+# Restrict to the genuinely held-out test-set patients.
+#
+# Without this, the dashboard evaluated the model against the full
+# dataset (train + test combined) -- so predictions for ~80% of
+# patients shown live were the model looking at data it had already
+# trained on, producing dramatically inflated apparent performance
+# that had nothing to do with real generalization (see CHANGELOG).
+# This uses the exact same patient-grouped temporal split as
+# training, via the shared helper, so a patient can never appear in
+# the dashboard and in the model's training set at the same time.
+# ------------------------------------------------------------
+
+test_patient_ids = get_test_patient_ids(readmission_df, test_fraction=0.20)
+readmission_df = readmission_df[
+    readmission_df["patient_id"].isin(test_patient_ids)
+].reset_index(drop=True)
 
 # ============================================================
 # GENERATE PREDICTIONS
@@ -269,6 +291,45 @@ with main_tab1:
         )
 
     # ========================================================
+    # MODEL VALIDATION: ACTUAL VS PREDICTED
+    # ========================================================
+    # This is the direct, checkable answer to "does the model's risk
+    # ranking actually mean anything?" -- it compares each predicted
+    # risk_category against the real historical outcome
+    # (readmitted_within_30days), for whichever patients are currently
+    # shown after filters. This is only possible because this is
+    # held-out evaluation data with known outcomes, not live
+    # prediction on current patients whose outcome isn't known yet.
+    # See README (Model Evaluation) and CHANGELOG for the full
+    # investigation this is based on.
+
+    st.subheader("✅ Model Validation: Actual vs. Predicted")
+
+    st.caption(
+        "Real historical outcome rate for the patients currently shown, "
+        "grouped by predicted risk category. Exists so the model's "
+        "actual accuracy is checkable here directly, not just described "
+        "in project documentation."
+    )
+
+    if "readmitted_within_30days" in dashboard_df.columns:
+
+        validation_summary = (
+            dashboard_df
+            .groupby("risk_category", observed=True)["readmitted_within_30days"]
+            .agg(["mean", "count"])
+        )
+
+        validation_summary["mean"] = (validation_summary["mean"] * 100).round(1)
+        validation_summary.columns = ["Actual Readmission Rate (%)", "Patient Count"]
+
+        st.dataframe(validation_summary)
+
+    else:
+
+        st.info("Ground-truth outcome column not available in this view.")
+
+    # ========================================================
     # PATIENT TABLE
     # ========================================================
 
@@ -327,30 +388,42 @@ with main_tab1:
     # ========================================================
     # HOSPITAL ANALYTICS
     # ========================================================
+    # Uses the actual historical outcome (readmitted_within_30days),
+    # not predicted_readmission. predicted_readmission is a binary
+    # classification at a ~50% probability cutoff the model almost
+    # never crosses post-leakage-fix (see CHANGELOG) -- grouping by
+    # that metric made nearly every hospital show a flat 0%, which
+    # looked like "only 1-2 hospitals have readmissions" but was
+    # really just an artifact of the near-degenerate metric.
 
     st.subheader("🏥 Hospital Analytics")
+
+    st.caption(
+        "Actual historical readmission rate, not the model's predicted "
+        "classification -- see the Model Validation section above for why."
+    )
 
     hospital_chart_df = (
         dashboard_df
         .groupby("hospital")[
-            "predicted_readmission"
+            "readmitted_within_30days"
         ]
         .mean()
         .reset_index()
     )
 
     hospital_chart_df[
-        "predicted_readmission"
+        "readmitted_within_30days"
     ] *= 100
 
     hospital_chart = px.bar(
         hospital_chart_df,
         x="hospital",
-        y="predicted_readmission",
+        y="readmitted_within_30days",
         color="hospital",
-        title="Readmission Rate by Hospital",
+        title="Actual Readmission Rate by Hospital",
         labels={
-            "predicted_readmission":
+            "readmitted_within_30days":
             "Readmission Rate (%)"
         }
     )
@@ -363,30 +436,36 @@ with main_tab1:
     # ========================================================
     # ADMISSION TYPE ANALYTICS
     # ========================================================
+    # Same fix as Hospital Analytics above, same reason.
 
     st.subheader("🚑 Admission Type Analytics")
+
+    st.caption(
+        "Actual historical readmission rate, not the model's predicted "
+        "classification -- see the Model Validation section above for why."
+    )
 
     admission_chart_df = (
         dashboard_df
         .groupby("admission_type")[
-            "predicted_readmission"
+            "readmitted_within_30days"
         ]
         .mean()
         .reset_index()
     )
 
     admission_chart_df[
-        "predicted_readmission"
+        "readmitted_within_30days"
     ] *= 100
 
     admission_chart = px.bar(
         admission_chart_df,
         x="admission_type",
-        y="predicted_readmission",
+        y="readmitted_within_30days",
         color="admission_type",
-        title="Readmission Rate by Admission Type",
+        title="Actual Readmission Rate by Admission Type",
         labels={
-            "predicted_readmission":
+            "readmitted_within_30days":
             "Readmission Rate (%)"
         }
     )
