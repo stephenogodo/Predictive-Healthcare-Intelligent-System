@@ -70,12 +70,13 @@ Predicts the probability of patient readmission using machine learning models tr
 
 ### Risk Categories
 
-Patients are grouped into three categories by **percentile within the
-current patient population**, not a fixed probability threshold — see
-[Model Evaluation](#-model-evaluation) for why, and what this means for
-how to read them.
+Patients are grouped into three categories by **percentile against a
+fixed reference population** (the held-out test set, established once
+at training time), not a fixed probability threshold and not
+recomputed per call — see [Model Evaluation](#-model-evaluation) for
+why, and what this means for how to read them.
 
-* Low Risk (bottom 65% of predicted scores)
+* Low Risk (bottom 65% of the reference population's scores)
 * Moderate Risk (next 25%)
 * High Risk (top 10%)
 
@@ -137,6 +138,7 @@ Predictive-Healthcare-Intelligent-Program/
 │
 ├── app/
 │   ├── streamlit_app.py
+│   ├── api.py                      # FastAPI service (Swagger docs)
 │   └── helper/
 │       ├── prediction.py
 │       ├── forecasting.py
@@ -161,11 +163,10 @@ Predictive-Healthcare-Intelligent-Program/
 │
 ├── archive/                # superseded scripts/notebooks/datasets, kept for reference
 │
-├── run_pipeline.py          # single entry point: train (if needed) + launch dashboard
+├── main.py                  # THE single entry point: train, serve (Streamlit/FastAPI), and manage Docker
 ├── Dockerfile
 ├── .dockerignore
 ├── docker-compose.yml
-├── orchestrate.py           # single entry point for Docker deployment
 │
 ├── __init__.py              # empty; not required for imports to work (`python -m` adds cwd to sys.path regardless), kept for documentation completeness
 ├── requirements.txt
@@ -358,11 +359,23 @@ validating the same pipeline against a dataset with known real signal.
 **Dashboard risk categories are percentile-based, not absolute.** A
 direct consequence of the compressed probability range above: the
 dashboard's Low/Moderate/High Risk labels are assigned by percentile
-within the currently-displayed patient population (top 10% of scores =
-High Risk, next 25% = Moderate, remaining 65% = Low), not a fixed
-probability cutoff. An earlier fixed 70% threshold was never actually
-reachable given this model's real output range, and silently produced
-an empty "High Risk" group. See CHANGELOG for the change.
+(top 10% of scores = High Risk, next 25% = Moderate, remaining 65% =
+Low), not a fixed probability cutoff. An earlier fixed 70% threshold
+was never actually reachable given this model's real output range, and
+silently produced an empty "High Risk" group. See CHANGELOG for the
+change.
+
+**Percentile boundaries were dynamic, then fixed — found while building
+the API.** The first version recomputed percentiles from whichever
+rows were in a given call (`pd.qcut`), which meant "High Risk" silently
+meant a different score range depending on active dashboard filters —
+and broke outright on a single-row prediction, since a population of
+one has no percentiles to compute. Fixed by computing fixed threshold
+*values* once from the held-out test set at training time
+(`models/risk_category_thresholds.pkl`, regenerated on every retrain)
+and applying those via `pd.cut` for every prediction call since,
+whether scoring 1 patient through the API or 2,384 in the dashboard.
+Category boundaries now mean the same thing everywhere.
 
 **Dashboard train/test leakage — found and fixed.** While making the
 change above, found that the live dashboard was generating predictions
@@ -555,74 +568,142 @@ pip install -r requirements.txt
 
 ---
 
-# ▶️ Running the Dashboard
+# ▶️ Running the Project
 
-Recommended: the single entry-point script, which trains any missing
-model (skipped automatically if already present) and then launches the
-dashboard:
+`main.py` is the single entry point for the entire project — the only
+script meant to be run directly, whether that's training, serving via
+Streamlit or FastAPI, or managing the Docker deployment. It's also
+literally what runs *inside* the Docker container (the Dockerfile's
+`ENTRYPOINT`) — there's no separate in-container script.
 
 ```bash
-python run_pipeline.py
+python main.py
 ```
 
-Run `python run_pipeline.py --help` for all options (force a retrain,
-serve on a different port, train only one model, etc.).
+Trains any missing model, then prompts interactively for how to serve
+it — locally or via Docker, as the Streamlit dashboard or a FastAPI
+REST service. To skip the prompts (e.g. for scripting), pass them as
+flags instead:
 
-Alternatively, run the Streamlit app directly — this skips the
-model-check step, so the models must already exist in `models/`:
+```bash
+python main.py --where local --expose streamlit
+python main.py --where docker --expose fastapi
+```
+
+Run `python main.py --help` for all options, including `--train`,
+`--port`, `--no-serve`, `--readmission-only`, and `--ed-only`.
+
+## Docker management
+
+`--where docker` builds and starts the chosen service, but the same
+Docker management commands are also available directly, without going
+through the train/serve prompts:
+
+```bash
+python main.py docker up                # build (if needed) and start BOTH services
+python main.py docker up streamlit       # start only the Streamlit dashboard
+python main.py docker up fastapi         # start only the FastAPI service
+python main.py docker logs               # watch startup / follow logs (add streamlit/fastapi to filter)
+python main.py docker status             # show what's running
+python main.py docker down               # stop and remove all containers
+python main.py docker build              # (re)build the image without starting anything
+```
+
+## Prerequisites for Docker
+
+[Docker Desktop](https://www.docker.com/products/docker-desktop/)
+installed and running.
+
+## Running the apps directly
+
+Skipping `main.py` entirely and running an app directly is also
+possible — this skips the model-check step, so the models must already
+exist in `models/`:
 
 ```bash
 streamlit run app/streamlit_app.py
+uvicorn app.api:app --host 0.0.0.0 --port 8000
 ```
-
-Expected output:
-
-```text
-Local URL: http://localhost:8501
-```
-
-See [🐳 Docker Deployment](#-docker-deployment) below for running this
-in a container instead.
 
 ---
 
 # 🐳 Docker Deployment
 
-The project can also run fully containerized via Docker Desktop, with a
-single entry-point script (`orchestrate.py`) wrapping the underlying
-`docker compose` commands.
-
-## Prerequisites
-
-[Docker Desktop](https://www.docker.com/products/docker-desktop/)
-installed and running.
-
-## Usage
-
-```bash
-python orchestrate.py up        # build (if needed) and start the dashboard
-python orchestrate.py logs      # watch startup / follow logs
-python orchestrate.py status    # show whether the container is running
-python orchestrate.py down      # stop and remove the container
-python orchestrate.py build     # (re)build the image without starting it
-```
+Two services share one image, built from the same `Dockerfile`: `phip`
+(the Streamlit dashboard) and `phip-api` (the FastAPI service). See
+[Docker management](#docker-management) above for the commands.
 
 `up` builds the image (Docker's layer caching keeps repeat builds fast
-when only application code has changed) and starts the container in
-the background. The dashboard becomes available at:
+when only application code has changed) and starts the chosen
+service(s) in the background:
 
 ```text
-http://localhost:8501
+Streamlit:  http://localhost:8501
+FastAPI:    http://localhost:8000/docs
 ```
 
-Inside the container, the entry point is the same `run_pipeline.py`
-used for native runs above — it trains any missing model, then
-launches the dashboard headlessly. The container's `models/` and
-`evaluation_outputs/` directories are volume-mounted back to the host,
-so if a model is ever retrained inside the container (e.g. via `docker
-compose run --rm phip --train --no-dashboard` from this directory),
-the result persists across container restarts and is visible outside
+Each service's `docker-compose.yml` entry explicitly passes `--where
+local` — from inside a container, "local vs Docker" isn't a meaningful
+question, since a container is just a Python process in some
+filesystem. "Docker" as a concept only exists on the host side, in
+`main.py`'s `docker` subcommand, which is what actually builds and
+starts these containers in the first place.
+
+The container's `models/` and `evaluation_outputs/` directories are
+volume-mounted back to the host, so if a model is ever retrained
+inside the container (e.g. via `docker compose run --rm phip --where
+local --expose streamlit --train --no-serve` from this directory), the
+result persists across container restarts and is visible outside
 Docker too.
+
+---
+
+# 🔌 API Deployment
+
+A FastAPI REST service (`app/api.py`) exposes the readmission model
+with automatic Swagger UI documentation, as an alternative to the
+Streamlit dashboard. It reuses the exact same prediction logic the
+dashboard uses (`app/helper/prediction.py`) — not a separate
+reimplementation, so the two can never silently drift apart on how a
+prediction is computed.
+
+## Running it
+
+```bash
+python main.py --where local --expose fastapi      # local
+python main.py --where docker --expose fastapi      # Docker
+python main.py docker up fastapi                     # Docker, direct management command
+```
+
+Or interactively via `python main.py`, choosing FastAPI when prompted.
+
+## Endpoints
+
+Swagger UI (interactive docs, try-it-out included): `/docs`. Also
+available: ReDoc at `/redoc`, raw OpenAPI schema at `/openapi.json`.
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/health` | GET | Health check |
+| `/model-info` | GET | Model type, expected feature count, held-out ROC-AUC, and the same limitations note below |
+| `/predict` | POST | Predict 30-day readmission risk for one admission encounter (72 fields — see Swagger UI for the full typed schema with real examples) |
+
+## A note on what `/predict` actually needs
+
+The 72 fields `/predict` expects are the same pre-engineered clinical
+and operational features the model was trained on (as they appear in
+`datasets/processed/read_ml.csv`), not raw unprocessed EHR data.
+Turning raw EHR records into these features is a separate, not-yet-built
+pipeline — see Future Enhancements → real-time EHR integration.
+
+## The model's real accuracy is in every response, not just the docs
+
+Every `/predict` response includes a `model_limitations` field
+repeating the model's actual held-out ROC-AUC (~0.56-0.57) and what
+`risk_category` does and doesn't mean — the same honest disclosure from
+[Model Evaluation](#-model-evaluation), placed where a caller can't
+miss it even if they skip `/model-info`. This is a demonstration of a
+deployment pattern, not a validated clinical decision support tool.
 
 ---
 
@@ -735,7 +816,8 @@ Potential future improvements include:
 * clinician intervention recommendation engine
 * ~~Docker containerisation~~ — **done**, see
   [🐳 Docker Deployment](#-docker-deployment) above
-* API deployment
+* ~~API deployment~~ — **done**, see
+  [🔌 API Deployment](#-api-deployment) above
 * advanced time-series forecasting
 * enterprise authentication
 
@@ -772,3 +854,4 @@ Special acknowledgement to:
 * Streamlit open-source ecosystem
 
 for enabling rapid development of explainable healthcare AI systems.
+
