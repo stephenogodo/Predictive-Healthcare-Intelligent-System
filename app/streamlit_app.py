@@ -9,11 +9,14 @@
 
 import streamlit as st
 import pandas as pd
+import numpy as np
 import plotly.express as px
+import plotly.graph_objects as go
 
 from helper.prediction import (
     generate_readmission_predictions,
-    readmission_model
+    readmission_model,
+    risk_category_thresholds
 )
 
 from helper.explainability import (
@@ -367,17 +370,88 @@ with main_tab1:
 
     st.subheader("📈 Risk Distribution")
 
-    risk_chart = px.histogram(
-        dashboard_df,
-        x="readmission_risk_score",
-        color="risk_category",
-        nbins=30,
-        title="Readmission Risk Distribution",
-        hover_data=[
-            "patient_id",
-            "hospital",
-            "length_of_stay_days"
+    # ------------------------------------------------------------
+    # Custom bin edges aligned to the actual risk_category cutoffs.
+    #
+    # A plain histogram with auto-computed evenly-spaced bins has no
+    # knowledge of where the category boundaries actually sit (see
+    # risk_category_thresholds above) -- since those boundaries rarely
+    # land exactly on a bin edge, individual bins end up straddling two
+    # categories and showing mixed colors, which looks like a data bug
+    # but is really a binning artifact. Fixed by building bin edges in
+    # three segments (one per category) so every bin falls entirely
+    # within a single risk_category by construction. Also uses an
+    # explicit semantic color map (blue/amber/red) instead of Plotly's
+    # arbitrary default sequence, which didn't correspond to severity.
+    # ------------------------------------------------------------
+
+    RISK_COLOR_MAP = {
+        "Low Risk": "#1f77b4",
+        "Moderate Risk": "#ff9f1c",
+        "High Risk": "#d62728",
+    }
+
+    def _build_aligned_bins(scores, low_bound, high_bound):
+        data_min, data_max = float(scores.min()), float(scores.max())
+        bin_width = max((data_max - data_min) / 30, 0.01)
+
+        def segment_edges(start, end, width):
+            if end <= start:
+                return np.array([])
+            edges = np.arange(start, end, width)
+            if len(edges) == 0 or edges[-1] < end:
+                edges = np.append(edges, end)
+            return edges
+
+        segments = [
+            (segment_edges(data_min, low_bound, bin_width), "Low Risk"),
+            (segment_edges(low_bound, high_bound, bin_width), "Moderate Risk"),
+            (segment_edges(high_bound, data_max, bin_width), "High Risk"),
         ]
+
+        rows = []
+        for edges, label in segments:
+            if len(edges) < 2:
+                continue
+            counts, _ = np.histogram(scores, bins=edges)
+            if counts.sum() == 0:
+                continue
+            for i in range(len(counts)):
+                if counts[i] == 0:
+                    continue
+                rows.append({
+                    "bin_center": (edges[i] + edges[i + 1]) / 2,
+                    "bin_width": edges[i + 1] - edges[i],
+                    "count": int(counts[i]),
+                    "risk_category": label,
+                })
+        return pd.DataFrame(rows)
+
+    _bin_df = _build_aligned_bins(
+        dashboard_df["readmission_risk_score"],
+        risk_category_thresholds["low_moderate_boundary"],
+        risk_category_thresholds["moderate_high_boundary"],
+    )
+
+    risk_chart = go.Figure()
+    for _label in ["Low Risk", "Moderate Risk", "High Risk"]:
+        _sub = _bin_df[_bin_df["risk_category"] == _label]
+        if _sub.empty:
+            continue
+        risk_chart.add_trace(go.Bar(
+            x=_sub["bin_center"],
+            y=_sub["count"],
+            width=_sub["bin_width"],
+            name=_label,
+            marker_color=RISK_COLOR_MAP[_label],
+        ))
+
+    risk_chart.update_layout(
+        title="Readmission Risk Distribution",
+        xaxis_title="readmission_risk_score",
+        yaxis_title="count",
+        bargap=0,
+        legend_title="risk_category",
     )
 
     st.plotly_chart(
