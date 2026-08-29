@@ -22,10 +22,15 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-EXPOSE 8501
+EXPOSE 8501 8000
 
-# run_pipeline.py trains any missing model, then launches the dashboard.
-# Models are already committed to this repo, so a normal `docker run`
-# skips straight to launching the dashboard. Pass --train (as extra
-# container args) to force a fresh retrain inside this exact image.
-ENTRYPOINT ["python", "run_pipeline.py"]
+# main.py is THE single entry point -- also used for local and Docker
+# host-side orchestration, but here it's just training-if-needed then
+# serving. ENTRYPOINT is fixed; CMD supplies the default args used when
+# docker-compose.yml (or `docker run`) doesn't override them -- always
+# --where local, since from inside a container "local vs Docker" isn't
+# a meaningful question. Models are already committed to this repo, so
+# a normal run skips straight to serving. Pass --train (as extra args)
+# to force a fresh retrain inside this exact image.
+ENTRYPOINT ["python", "main.py"]
+CMD ["--where", "local", "--expose", "streamlit"]

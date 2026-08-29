@@ -1,9 +1,22 @@
-# Docker deployment for the Predictive Healthcare Intelligent System (PHIP)
-# dashboard. Fully self-contained -- this project does not depend on, or
-# know about, any other project.
+# Docker deployment for the Predictive Healthcare Intelligent System (PHIP).
+# Fully self-contained -- this project does not depend on, or know
+# about, any other project.
 #
-# Usage (or use orchestrate.py instead of these directly):
-#   docker compose up --build -d
+# Two services, sharing the same image (built once) but different
+# commands: 'phip' serves the Streamlit dashboard, 'phip-api' serves
+# the FastAPI REST service with Swagger docs instead. Bring up either
+# one independently, or both at once.
+#
+# Both commands explicitly pass --where local -- from inside a
+# container, "local vs Docker" isn't a meaningful question (a
+# container is just a Python process in some filesystem); "Docker" as
+# a concept only exists on the host side, in main.py's `docker`
+# subcommand, which is what actually builds/starts these services.
+#
+# Usage (or use `python main.py docker ...` instead of these directly):
+#   docker compose up --build -d phip          # Streamlit only
+#   docker compose up --build -d phip-api      # FastAPI only
+#   docker compose up --build -d               # both
 #   docker compose down
 #   docker compose logs -f
 
@@ -13,12 +26,26 @@ services:
       context: .
     image: phip-dashboard:local
     container_name: phip-dashboard
+    command: ["--where", "local", "--expose", "streamlit"]
     ports:
       - "8501:8501"
     volumes:
       # Persists retrained models/evaluation outputs back to the host if
       # you ever run with --train inside the container -- otherwise these
       # just mirror what's already committed to the repo.
+      - ./models:/app/models
+      - ./evaluation_outputs:/app/evaluation_outputs
+    restart: unless-stopped
+
+  phip-api:
+    build:
+      context: .
+    image: phip-dashboard:local
+    container_name: phip-api
+    command: ["--where", "local", "--expose", "fastapi", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    volumes:
       - ./models:/app/models
       - ./evaluation_outputs:/app/evaluation_outputs
     restart: unless-stopped

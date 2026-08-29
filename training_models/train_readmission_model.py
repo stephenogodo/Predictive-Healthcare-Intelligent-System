@@ -45,9 +45,15 @@ mlflow.end_run()   #  kill any orphan active run
 #=========================================================
 # LOGGER CONFIGURATION
 #=========================================================
+
 import logging
+
 from app.helper.data_split import get_test_patient_ids
 import sys
+
+
+
+
 
 logging.basicConfig(
     level=logging.INFO,
@@ -412,6 +418,28 @@ with mlflow.start_run(run_name=run_name0):
 
         print("✅ Model and feature schema saved!")
 
+        # =============================================================
+        # SAVE RISK CATEGORY THRESHOLDS (fixed, not recomputed per call)
+        # =============================================================
+        # Percentile-based risk categories need a stable reference
+        # population to rank against -- computing percentiles
+        # dynamically from whatever rows happen to be in a given
+        # prediction call breaks for single-row API predictions and
+        # silently shifts category boundaries depending on dashboard
+        # filters. These fixed thresholds, computed once here from the
+        # held-out test set, are what app/helper/prediction.py loads
+        # and applies via pd.cut for every prediction call.
+        risk_scores_pct = probs * 100
+        risk_category_thresholds = {
+            "low_moderate_boundary": float(pd.Series(risk_scores_pct).quantile(0.65)),
+            "moderate_high_boundary": float(pd.Series(risk_scores_pct).quantile(0.90)),
+        }
+        joblib.dump(
+            risk_category_thresholds,
+            "models/risk_category_thresholds.pkl"
+        )
+        logger.info(f"Risk category thresholds saved: {risk_category_thresholds}")
+
 
       
     #=========================================================
@@ -490,6 +518,26 @@ with mlflow.start_run(run_name=run_name0):
                     best_precision = precision
                     best_recall = recall
 
+        # -----------------------------------
+        # 2b. GUARD: both searches above only ever assign best_threshold
+        # inside "if preds.sum() != 0" branches. If literally every
+        # threshold from 0.01-0.98 produces zero positive predictions
+        # (a degenerate y_prob -- e.g. every predicted probability is
+        # below 0.01), best_threshold stays None and every use of it
+        # below would crash on a confusing "'>=' not supported between
+        # instance of ndarray and NoneType" instead of explaining what
+        # actually went wrong. Fail clearly here instead.
+        # -----------------------------------
+        if best_threshold is None:
+            raise RuntimeError(
+                "Threshold search found no usable threshold at all -- every "
+                "candidate from 0.01 to 0.98 produced zero positive "
+                "predictions. This means y_prob is degenerate (e.g. the "
+                "model's predicted probabilities never exceed 0.01), which "
+                "points to a problem with the model itself, not the "
+                "threshold search. Investigate calibrated_xgb before "
+                "rerunning."
+            )
 
         # -----------------------------------
         # 3. FINAL PREDICTIONS
@@ -736,4 +784,3 @@ with mlflow.start_run(run_name=run_name0):
 
         logger.info("SHAP bar feature importance plot saved")
         logger.info("PHIP Readmission Model Pipeline Completed Successfully")
-        
